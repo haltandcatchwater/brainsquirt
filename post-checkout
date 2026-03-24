@@ -1,0 +1,63 @@
+#!/bin/bash
+# post-checkout hook — Writes BRANCH_CONTEXT.md on branch switch
+# Args: $1=prev HEAD, $2=new HEAD, $3=1 if branch checkout (0 if file checkout)
+
+PREV_HEAD="$1"
+NEW_HEAD="$2"
+IS_BRANCH="$3"
+
+# Only run on branch checkouts, not file checkouts
+if [ "$IS_BRANCH" != "1" ]; then
+  exit 0
+fi
+
+OUTPUT=".claude/BRANCH_CONTEXT.md"
+mkdir -p .claude
+
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+PROJECT_NAME=$(basename "$(pwd)")
+
+# Find the base branch (main or master)
+BASE_BRANCH="main"
+if ! git rev-parse --verify main >/dev/null 2>&1; then
+  BASE_BRANCH="master"
+fi
+
+# Don't generate divergence info if we're on the base branch
+if [ "$BRANCH" = "$BASE_BRANCH" ]; then
+  cat > "$OUTPUT" << EOF
+# Branch Context
+
+**Project:** ${PROJECT_NAME}
+**Branch:** ${BRANCH} (base branch)
+**Generated:** $(date '+%Y-%m-%d %H:%M')
+
+On the base branch. No divergence info needed.
+
+## Recent Commits
+$(git log -10 --pretty=format:"- %s (%ar)" 2>/dev/null)
+EOF
+  exit 0
+fi
+
+# Calculate ahead/behind
+AHEAD=$(git rev-list --count "${BASE_BRANCH}..HEAD" 2>/dev/null || echo "?")
+BEHIND=$(git rev-list --count "HEAD..${BASE_BRANCH}" 2>/dev/null || echo "?")
+
+cat > "$OUTPUT" << EOF
+# Branch Context
+
+**Project:** ${PROJECT_NAME}
+**Branch:** ${BRANCH}
+**Base:** ${BASE_BRANCH}
+**Ahead:** ${AHEAD} commits | **Behind:** ${BEHIND} commits
+**Generated:** $(date '+%Y-%m-%d %H:%M')
+
+## Commits on This Branch
+$(git log "${BASE_BRANCH}..HEAD" --pretty=format:"- %s (%ar)" 2>/dev/null || echo "No commits ahead of ${BASE_BRANCH}")
+
+## Files Changed on This Branch
+$(git diff --name-status "${BASE_BRANCH}...HEAD" 2>/dev/null | head -30 || echo "Unable to diff against ${BASE_BRANCH}")
+EOF
+
+echo "Updated $OUTPUT for branch: $BRANCH"

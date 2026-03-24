@@ -1,0 +1,58 @@
+#!/bin/bash
+# post-commit hook — Appends latest commit to PROJECT_CHANGELOG.md
+# When entries exceed 100, old ones get compressed into weekly summaries.
+# Claude reads this at session start to see what changed.
+
+OUTPUT=".claude/PROJECT_CHANGELOG.md"
+mkdir -p .claude
+
+# If changelog doesn't exist yet, create the header
+if [ ! -f "$OUTPUT" ]; then
+  cat > "$OUTPUT" << 'HEADER'
+# Project Changelog (Auto-Generated)
+
+This file is maintained automatically by git hooks.
+Claude should read this at session start for recent project history.
+Do not edit manually — it will be overwritten.
+
+## Weekly Summaries
+
+## Recent Commits
+
+HEADER
+fi
+
+# Get latest commit info
+HASH=$(git rev-parse HEAD)
+DATE=$(git log -1 --pretty=format:"%ai" | cut -d' ' -f1,2 | cut -d':' -f1,2)
+MESSAGE=$(git log -1 --pretty=format:"%s")
+FILES=$(git diff-tree --no-commit-id --name-only -r HEAD 2>/dev/null | head -10 | tr '\n' ', ' | sed 's/,$//')
+FILE_COUNT=$(git diff-tree --no-commit-id --name-only -r HEAD 2>/dev/null | wc -l | tr -d ' ')
+
+# Append entry
+{
+  echo "---"
+  echo "**${DATE}** | \`${MESSAGE}\`"
+  if [ "$FILE_COUNT" -gt 10 ]; then
+    echo "Files (${FILE_COUNT}): ${FILES}..."
+  else
+    echo "Files: ${FILES}"
+  fi
+  echo ""
+} >> "$OUTPUT"
+
+# When entries exceed 100, compress oldest ones into weekly summaries
+ENTRY_COUNT=$(grep -c "^---$" "$OUTPUT")
+if [ "$ENTRY_COUNT" -gt 100 ]; then
+  # Look for rotate.sh: next to this script, in ~/brainsquirt, or in PATH
+  SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && pwd)"
+  if [ -f "${SCRIPT_DIR}/rotate.sh" ]; then
+    bash "${SCRIPT_DIR}/rotate.sh" "$OUTPUT"
+  elif [ -f "${SCRIPT_DIR}/../brainsquirt/rotate.sh" ]; then
+    bash "${SCRIPT_DIR}/../brainsquirt/rotate.sh" "$OUTPUT"
+  elif [ -f "$HOME/brainsquirt/rotate.sh" ]; then
+    bash "$HOME/brainsquirt/rotate.sh" "$OUTPUT"
+  elif command -v git-changelog-rotate >/dev/null 2>&1; then
+    git-changelog-rotate "$OUTPUT"
+  fi
+fi
